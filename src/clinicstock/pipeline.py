@@ -33,7 +33,18 @@ def forecast_validation(forecasts, sessions):
     ]
 
 
-def compose_requests(shelves, trend, intervals):
+def room_surplus(sessions):
+    """各品项诊室余量：闭店、断供和退货日的余量不作数，取最近完整营业日的日结件数。"""
+    latest = {}
+    for row in sessions:
+        if row['reason']=='COMPLETE_DAY':
+            key = row['store'],row['sku']
+            if key not in latest or latest[key]['day']<row['day']:
+                latest[key] = row
+    return latest
+
+
+def compose_requests(shelves, trend, intervals, surplus):
     keyed = {(row['store'],row['sku']):row for row in trend}
     bounds = {(row['store'],row['sku']):row for row in intervals}
     for item in shelves:
@@ -41,7 +52,9 @@ def compose_requests(shelves, trend, intervals):
         model = keyed.get(identity,{})
         forecast = model.get('forecast_total')
         safety = bounds.get(identity,{}).get('cycle_buffer')
-        yield item | {'forecast':forecast or 0,'buffer':safety or 0,'validated':forecast is not None and safety is not None}
+        reading = surplus.get(identity)
+        yield item | {'forecast':forecast or 0,'buffer':safety or 0,'validated':forecast is not None and safety is not None,
+                      'room_units':reading['closing_units'] if reading else 0}
 
 
 def decisions(order, forecasts):
@@ -49,7 +62,8 @@ def decisions(order, forecasts):
     return [{
         'sku':row['sku'],'store':row['store'],'stock':row['on_hand'],
         'forecast':round(estimate,1) if (estimate:=forecast.get((row['store'],row['sku']))) is not None else None,
-        'buffer':row['buffer'] if row['validated'] else None,'cases':row['allocated_cases'],
+        'buffer':row['buffer'] if row['validated'] else None,'room':row['room_units'],'cover':row['room_cover_days'],
+        'deducted':row['deducted'],'cases':row['allocated_cases'],
         'cost':row['spent']/100,'status':row['state'],'reason':row['reason'],
     } for row in order]
 
@@ -62,7 +76,8 @@ def run(capacity: int | None = None) -> dict:
     forecast = demand_smoothing.evaluate(known,today=SNAPSHOT)
     validation = forecast_validation(forecast['records'],periods['records'])
     bands = reorder_bands.evaluate(validation,as_of=SNAPSHOT)
-    requests = list(compose_requests(data['stock'],forecast['records'],bands['records']))
+    surplus = room_surplus(periods['records'])
+    requests = list(compose_requests(data['stock'],forecast['records'],bands['records'],surplus))
     money = 1000*(DEFAULT_CAPACITY if capacity is None else capacity)
     purchase = carton_budget.evaluate(requests,money=money)
     closing = [
@@ -77,11 +92,14 @@ def run(capacity: int | None = None) -> dict:
             'exposure_sensitivity': outage_today.compare_exposure_policies(daily_accounting(tickets['records'],data['daily']),today=SNAPSHOT),
             'purchase_comparison': carton_budget.optimize_cartons(requests,money=money),
             'observed_weekly_holdout': consumption_review.compare_weekly_holdout(closing,as_of=SNAPSHOT),
+            'surplus_ledger': carton_budget.reconcile_surplus(purchase['records'],surplus),
         },
         'metrics': {'耗材品项':len(decisions_view),'建议整箱':sum(row['cases'] for row in decisions_view),
                     '建议金额':round(sum(row['cost'] for row in decisions_view),2),
-                    '待人工核量':sum(row['status']=='待人工' for row in decisions_view)},
+                    '待人工核量':sum(row['status']=='待人工' for row in decisions_view),
+                    '诊室抵扣':sum(row['deducted'] for row in decisions_view)},
         'columns': {'sku':'耗材','store':'库点','stock':'现存件数','forecast':'未来七日','buffer':'安全库存',
+                    'room':'诊室余量','cover':'余量可撑天数','deducted':'抵扣件数',
                     'cases':'建议箱数','cost':'采购金额','status':'处理状态','reason':'处置证据'},
         'rows': decisions_view,
         'series': [{'label':row['label'],'value':round(row['model_mae'],2)}

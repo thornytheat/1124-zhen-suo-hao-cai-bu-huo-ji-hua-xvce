@@ -61,6 +61,7 @@ class PurchaseRequest:
     critical: bool
     cold_capacity: int
     min_term_days: int
+    room_units: int = 0
 
 
 def parse(values: Mapping[str, Any]) -> PurchaseRequest:
@@ -78,6 +79,7 @@ def parse(values: Mapping[str, Any]) -> PurchaseRequest:
     critical = flag(values, 'critical', 'carton_budget.critical')
     cold_capacity = integer(values, 'cold_capacity', 0, 100000, 'carton_budget.cold_capacity')
     min_term_days = integer(values, 'min_term_days', 1, 360, 'carton_budget.min_term_days')
+    room_units = integer(values, 'room_units', 0, 100000, 'carton_budget.room_units') if 'room_units' in values else 0
     return PurchaseRequest(
         sku=sku,
         store=store,
@@ -91,4 +93,5 @@ def parse(values: Mapping[str, Any]) -> PurchaseRequest:
         critical=critical,
         cold_capacity=cold_capacity,
         min_term_days=min_term_days,
+        room_units=room_units,
     )

@@ -38,7 +38,7 @@ def test_stock_and_order_ledgers_conserve_cents_and_fulfillment(capacity):
             staged_units=order['on_hand']+order['inbound']+order['allocated_cases']*order['pack']
             assert staged_units<=item['cold_capacity']
             assert order['validated']
-            assert order['shortage']==max(0,ceil(order['forecast'])+order['buffer']-order['on_hand']-order['inbound'])
+            assert order['shortage']==max(0,ceil(order['forecast'])+order['buffer']-order['on_hand']-order['inbound']-order['deducted'])
         if not order['validated']:
             assert order['state']=='待人工'
             assert not order['allocated_cases'] and order['shortage'] is None

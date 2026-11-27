@@ -44,7 +44,7 @@ def available_choices(source):
         seen[account]=row
     quota=[]
     for key,row in sorted(seen.items()):
-        count,unmet,reason=demand_inventory(row)
+        count,unmet,reason,_=demand_inventory(row)
         quota.append((row,count,unmet,reason))
     return quota
 
